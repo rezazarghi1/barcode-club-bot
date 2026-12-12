@@ -51,8 +51,41 @@ async function generatePromoCaption(input) {
 function decodeHtml(value) {
   return String(value || "")
     .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
+function htmlText(value) {
+  return decodeHtml(String(value || "").replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " "))
+    .replace(/\s+/g, " ").trim();
+}
+
+function normalizeTitle(value) {
+  return String(value || "").replace(/\.[a-z0-9]+$/i, "")
+    .replace(/[._]+/g, " ").replace(/[-]+/g, " ")
+    .replace(/\b(2160p|1080p|720p|480p|4k|web[ .-]?dl|webrip|bluray|brrip|hdtv|dvdrip|x264|x265|h264|h265|hevc|aac|dts|proper|repack)\b/gi, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+function titleParts(value) {
+  const normalized = normalizeTitle(value);
+  const yearMatch = normalized.match(/\b(19|20)\d{2}\b/);
+  const year = yearMatch ? yearMatch[0] : "";
+  const name = normalized.replace(/\b(19|20)\d{2}\b/g, " ").replace(/\s+/g, " ").trim();
+  return { name, year, searchTitle: [name, year].filter(Boolean).join(" ") };
+}
+
+function titleSimilarity(left, right) {
+  const a = left.toLowerCase().split(/\s+/).filter(Boolean);
+  const b = right.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!a.length || !b.length) return 0;
+  if (a.join(" ") === b.join(" ")) return 1;
+  const aa = new Set(a), bb = new Set(b);
+  let overlap = 0;
+  for (const token of aa) if (bb.has(token)) overlap++;
+  return overlap / Math.max(aa.size, bb.size);
 }
 
 async function fetchText(url, timeoutMs = 15000) {
@@ -68,22 +101,35 @@ async function fetchText(url, timeoutMs = 15000) {
 }
 
 async function searchMyMoviz(title) {
-  const url = "https://mymoviz3215.com/search?q=" + encodeURIComponent(title);
+  const normalized = normalizeTitle(title);
+  const url = "https://mymoviz3215.com/search?q=" + encodeURIComponent(normalized);
   try {
     const html = await fetchText(url);
-    const matches = [];
-    const pattern = /<h2\b[^>]*>\s*<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let match;
-    while ((match = pattern.exec(html)) && matches.length < 5) {
-      const label = decodeHtml(match[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).trim();
-      const english = label.match(/^(.+?)\s*\((\d{4})\)/);
-      matches.push({
-        label,
-        searchTitle: english ? english[1].trim() + " " + english[2] : label,
-        url: new URL(match[1], "https://mymoviz3215.com").toString()
+    const candidates = [];
+    const cards = html.match(/<li\b[^>]*data-feed-row[^>]*>[\s\S]*?<\/li>/gi) || [];
+    for (const card of cards) {
+      const href = card.match(/<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>/i)?.[1];
+      if (!href) continue;
+      const englishTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-t\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
+      const year = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-y\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "").match(/\d{4}/)?.[0] || "";
+      const persianTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\br-fa\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
+      if (!englishTitle) continue;
+      const queryParts = titleParts(normalized);
+      const candidateParts = titleParts([englishTitle, year].filter(Boolean).join(" "));
+      let score = titleSimilarity(queryParts.name, candidateParts.name);
+      if (queryParts.year && candidateParts.year) score += queryParts.year === candidateParts.year ? 0.2 : -0.5;
+      candidates.push({
+        label: englishTitle + (year ? " (" + year + ")" : "") + (persianTitle ? " — " + persianTitle : ""),
+        searchTitle: candidateParts.searchTitle,
+        url: new URL(href, "https://mymoviz3215.com").toString(),
+        score
       });
     }
-    return { searchUrl: url, match: matches[0] || null };
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    const matched = best && best.score >= 0.72 ? best : null;
+    console.log("MyMoviz lookup:", JSON.stringify({ query: normalized, candidates: candidates.length, matched: !!matched }));
+    return { searchUrl: url, match: matched };
   } catch (error) {
     console.error("MyMoviz lookup failed:", error.message);
     return { searchUrl: url, match: null };
@@ -143,16 +189,15 @@ async function searchYouTubeTrailers(title) {
   }
 }
 
-function trailerResultKeyboard(videos, myMovizSearchUrl, youtubeSearchUrl) {
+function trailerResultKeyboard(videos, myMovizSearchUrl, youtubeSearchUrl, myMovizItemUrl) {
   const rows = videos.map(video => [{
     text: "▶️ " + video.title.slice(0, 52),
     url: "https://www.youtube.com/watch?v=" + video.videoId
   }]);
   if (!videos.length) rows.push([{ text: "جست‌وجو در یوتیوب", url: youtubeSearchUrl }]);
-  rows.push([{ text: "جست‌وجو در مای‌موویز", url: myMovizSearchUrl }]);
+  rows.push([{ text: myMovizItemUrl ? "صفحه اثر در مای‌موویز" : "جست‌وجو در مای‌موویز", url: myMovizItemUrl || myMovizSearchUrl }]);
   return { inline_keyboard: rows };
 }
-
 
 async function telegram(method, body) {
   const response = await fetch(`${api}/${method}`, {
@@ -358,18 +403,18 @@ async function handleUpdate(update) {
     });
     for (const title of titles) {
       const siteResult = await searchMyMoviz(title);
-      const queryTitle = siteResult.match?.searchTitle || title;
+      const queryTitle = siteResult.match?.searchTitle || titleParts(title).searchTitle || normalizeTitle(title);
       const videos = await searchYouTubeTrailers(queryTitle);
       const youtubeSearchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(queryTitle + " official trailer");
       const matchLine = siteResult.match
         ? "تطبیق مای‌موویز: " + siteResult.match.label
-        : "تطبیق مای‌موویز پیدا نشد؛ جست‌وجو با همان عنوان انجام شد.";
+        : "عنوان در مای‌موویز پیدا نشد؛ جست‌وجو با عنوان مرتب‌شده ادامه یافت.";
       await telegram("sendMessage", {
         chat_id: message.chat.id,
-        text: "🎬 " + title + "\n" + matchLine + "\n" +
-          (videos.length ? "ویدئوهای پیدا شده را از دکمه‌ها باز کن؛ رسمی بودن هر نتیجه را قبل از انتشار بررسی کن." :
+        text: "🎬 " + normalizeTitle(title) + "\n" + matchLine + "\n" +
+          (videos.length ? "نتایج ویدئویی پیدا شد؛ قبل از انتشار، رسمی بودن هر نتیجه را بررسی کن." :
             "نتیجه مستقیم ویدئو دریافت نشد؛ لینک جست‌وجو را باز کن."),
-        reply_markup: trailerResultKeyboard(videos, siteResult.searchUrl, youtubeSearchUrl),
+        reply_markup: trailerResultKeyboard(videos, siteResult.searchUrl, youtubeSearchUrl, siteResult.match?.url),
         disable_web_page_preview: true
       });
     }
