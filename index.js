@@ -430,13 +430,19 @@ async function handleUpdate(update) {
       const matchLine = siteResult.match
         ? "تطبیق مای‌موویز: " + siteResult.match.label
         : "عنوان در مای‌موویز پیدا نشد؛ جست‌وجو با عنوان مرتب‌شده ادامه یافت.";
+      const videoLinks = videos.map((video, index) =>
+        (index + 1) + ". " + video.title + (video.channel ? " — " + video.channel : "") +
+        "\\nhttps://www.youtube.com/watch?v=" + video.videoId
+      ).join("\\n\\n");
       await telegram("sendMessage", {
         chat_id: message.chat.id,
-        text: "🎬 " + normalizeTitle(title) + "\n" + matchLine + "\n" +
-          (videos.length ? "نتایج ویدئویی پیدا شد؛ قبل از انتشار، رسمی بودن هر نتیجه را بررسی کن." :
-            "نتیجه مستقیم ویدئو دریافت نشد؛ لینک جست‌وجو را باز کن."),
+        text: "🎬 " + normalizeTitle(title) + "\\n" + matchLine + "\\n\\n" +
+          (videos.length
+            ? "🎞 تیزرهای پیدا شده (لینک مستقیم):\\n" + videoLinks +
+              "\\n\\nبرای پخش، روی لینک یا دکمه هر ویدئو بزن. رسمی بودن کانال منتشرکننده را قبل از استفاده بررسی کن."
+            : "نتیجه مستقیم ویدئو دریافت نشد؛ جست‌وجوی یوتیوب را باز کن:\\n" + youtubeSearchUrl),
         reply_markup: trailerResultKeyboard(videos, siteResult.searchUrl, youtubeSearchUrl, siteResult.match?.url),
-        disable_web_page_preview: true
+        disable_web_page_preview: false
       });
     }
     return;
