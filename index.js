@@ -133,12 +133,12 @@ async function searchMyMoviz(title) {
 
     const cards = html.match(/<li\b[^>]*data-feed-row[^>]*>[\s\S]*?<\/li>/gi) || [];
     for (const card of cards) {
-      const href = card.match(/<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>/i)?.[1];
+      const href = card.match(/<a\b[^>]*href=["']((?:https?:\/\/[^"']+)?\/(?:movies|tvshows)\/[^"']+)["'][^>]*>/i)?.[1];
       addCandidate(href, card);
     }
 
     if (!candidates.length) {
-      const anchorPattern = /<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      const anchorPattern = /<a\b[^>]*href=["']((?:https?:\/\/[^"']+)?\/(?:movies|tvshows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
       let anchor;
       while ((anchor = anchorPattern.exec(html))) addCandidate(anchor[1], anchor[2]);
     }
