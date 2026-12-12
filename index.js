@@ -106,29 +106,50 @@ async function searchMyMoviz(title) {
   try {
     const html = await fetchText(url);
     const candidates = [];
+    const seen = new Set();
+    const queryParts = titleParts(normalized);
+    const addCandidate = (href, card) => {
+      if (!href || seen.has(href)) return;
+      const englishTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-t\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
+      const yearText = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-y\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
+      const fallbackLabel = htmlText(card);
+      const fallbackMatch = fallbackLabel.match(/^(.+?)\s*\(((?:19|20)\d{2})\)/);
+      const labelTitle = englishTitle || fallbackMatch?.[1]?.trim() || "";
+      const year = yearText.match(/\d{4}/)?.[0] || fallbackMatch?.[2] || "";
+      if (!labelTitle) return;
+      const persianTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\br-fa\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
+      const candidateParts = titleParts([labelTitle, year].filter(Boolean).join(" "));
+      let score = titleSimilarity(queryParts.name, candidateParts.name);
+      if (queryParts.year && year) score += queryParts.year === year ? 0.2 : -0.5;
+      const absoluteUrl = new URL(href, "https://mymoviz3215.com").toString();
+      seen.add(href);
+      candidates.push({
+        label: labelTitle + (year ? " (" + year + ")" : "") + (persianTitle ? " — " + persianTitle : ""),
+        searchTitle: candidateParts.searchTitle,
+        url: absoluteUrl,
+        score
+      });
+    };
+
     const cards = html.match(/<li\b[^>]*data-feed-row[^>]*>[\s\S]*?<\/li>/gi) || [];
     for (const card of cards) {
       const href = card.match(/<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>/i)?.[1];
-      if (!href) continue;
-      const englishTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-t\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
-      const year = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\ben-y\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "").match(/\d{4}/)?.[0] || "";
-      const persianTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\br-fa\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
-      if (!englishTitle) continue;
-      const queryParts = titleParts(normalized);
-      const candidateParts = titleParts([englishTitle, year].filter(Boolean).join(" "));
-      let score = titleSimilarity(queryParts.name, candidateParts.name);
-      if (queryParts.year && candidateParts.year) score += queryParts.year === candidateParts.year ? 0.2 : -0.5;
-      candidates.push({
-        label: englishTitle + (year ? " (" + year + ")" : "") + (persianTitle ? " — " + persianTitle : ""),
-        searchTitle: candidateParts.searchTitle,
-        url: new URL(href, "https://mymoviz3215.com").toString(),
-        score
-      });
+      addCandidate(href, card);
     }
+
+    if (!candidates.length) {
+      const anchorPattern = /<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let anchor;
+      while ((anchor = anchorPattern.exec(html))) addCandidate(anchor[1], anchor[2]);
+    }
+
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0];
     const matched = best && best.score >= 0.72 ? best : null;
-    console.log("MyMoviz lookup:", JSON.stringify({ query: normalized, candidates: candidates.length, matched: !!matched }));
+    console.log("MyMoviz lookup:", JSON.stringify({
+      query: normalized, htmlLength: html.length, cards: cards.length,
+      candidates: candidates.length, matched: !!matched
+    }));
     return { searchUrl: url, match: matched };
   } catch (error) {
     console.error("MyMoviz lookup failed:", error.message);
