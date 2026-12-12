@@ -127,6 +127,7 @@ async function searchMyMoviz(title) {
         label: labelTitle + (year ? " (" + year + ")" : "") + (persianTitle ? " — " + persianTitle : ""),
         searchTitle: candidateParts.searchTitle,
         url: absoluteUrl,
+        id: absoluteUrl.match(/\/(?:movies|tvshows)\/(\d+)/i)?.[1] || null,
         score
       });
     };
@@ -180,44 +181,34 @@ function extractJsonAfter(html, marker) {
   return null;
 }
 
-async function searchYouTubeTrailers(title) {
-  const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(title + " official trailer");
+async function fetchMyMovizTrailer(match) {
+  if (!match?.id) return { ok: false, reason: "شناسه اثر در مای‌موویز پیدا نشد." };
+  const endpoint = "https://mymoviz3215.com/_modern/api/trailer/" + encodeURIComponent(match.id);
   try {
-    const html = await fetchText(url, 20000);
-    const data = extractJsonAfter(html, "ytInitialData");
-    if (!data) throw new Error("YouTube search data was not found");
-    const renderers = [];
-    const walk = value => {
-      if (!value || typeof value !== "object") return;
-      if (value.videoRenderer?.videoId) renderers.push(value.videoRenderer);
-      for (const child of Object.values(value)) walk(child);
-    };
-    walk(data);
-    const seen = new Set();
-    return renderers.map(item => ({
-      videoId: item.videoId,
-      title: item.title?.runs?.map(part => part.text).join("") || item.title?.simpleText || "",
-      channel: item.ownerText?.runs?.map(part => part.text).join("") ||
-        item.shortBylineText?.runs?.map(part => part.text).join("") || ""
-    })).filter(item => {
-      if (!item.videoId || !item.title || seen.has(item.videoId)) return false;
-      seen.add(item.videoId);
-      return true;
-    }).slice(0, 3);
+    const response = await fetch(endpoint, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+        "accept": "application/json",
+        "referer": match.url
+      },
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok || typeof data.url !== "string") {
+      console.log("MyMoviz trailer unavailable:", JSON.stringify({
+        id: match.id, status: response.status, message: data?.message || "no playable trailer"
+      }));
+      return { ok: false, reason: data?.message || "برای این عنوان تیزر قابل پخش از مای‌موویز دریافت نشد." };
+    }
+    const mediaUrl = new URL(data.url);
+    if (!["http:", "https:"].includes(mediaUrl.protocol)) {
+      return { ok: false, reason: "نشانی ویدئوی دریافتی معتبر نیست." };
+    }
+    return { ok: true, url: mediaUrl.toString() };
   } catch (error) {
-    console.error("YouTube trailer search failed:", error.message);
-    return [];
+    console.error("MyMoviz trailer extraction failed:", error.message);
+    return { ok: false, reason: "دریافت تیزر از مای‌موویز موقتاً ممکن نشد." };
   }
-}
-
-function trailerResultKeyboard(videos, myMovizSearchUrl, youtubeSearchUrl, myMovizItemUrl) {
-  const rows = videos.map(video => [{
-    text: "▶️ " + video.title.slice(0, 52),
-    url: "https://www.youtube.com/watch?v=" + video.videoId
-  }]);
-  if (!videos.length) rows.push([{ text: "جست‌وجو در یوتیوب", url: youtubeSearchUrl }]);
-  rows.push([{ text: myMovizItemUrl ? "صفحه اثر در مای‌موویز" : "جست‌وجو در مای‌موویز", url: myMovizItemUrl || myMovizSearchUrl }]);
-  return { inline_keyboard: rows };
 }
 
 async function telegram(method, body) {
@@ -355,7 +346,7 @@ async function handleUpdate(update) {
     userStates.set(ownerId, { status: "awaiting_trailer_list" });
     await telegram("sendMessage", {
       chat_id: message.chat.id,
-      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. عنوان در مای‌موویز بررسی می‌شود و چند ویدئوی مرتبط یوتیوب برای انتخابت می‌فرستم."
+      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. فقط مای‌موویز بررسی می‌شود و اگر فایل تیزر قابل دریافت باشد، خود ویدئو را می‌فرستم؛ لینک یوتیوب ارسال نمی‌کنم."
     });
     return;
   }
@@ -420,30 +411,38 @@ async function handleUpdate(update) {
     }
     await telegram("sendMessage", {
       chat_id: message.chat.id,
-      text: "🔎 دارم عنوان‌ها را در مای‌موویز تطبیق می‌دهم و ویدئوهای یوتیوب را پیدا می‌کنم..."
+      text: "🔎 دارم عنوان‌ها را در مای‌موویز بررسی می‌کنم و فایل تیزرهای قابل پخش را دریافت می‌کنم..."
     });
     for (const title of titles) {
       const siteResult = await searchMyMoviz(title);
-      const queryTitle = siteResult.match?.searchTitle || titleParts(title).searchTitle || normalizeTitle(title);
-      const videos = await searchYouTubeTrailers(queryTitle);
-      const youtubeSearchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(queryTitle + " official trailer");
-      const matchLine = siteResult.match
-        ? "تطبیق مای‌موویز: " + siteResult.match.label
-        : "عنوان در مای‌موویز پیدا نشد؛ جست‌وجو با عنوان مرتب‌شده ادامه یافت.";
-      const videoLinks = videos.map((video, index) =>
-        (index + 1) + ". " + video.title + (video.channel ? " — " + video.channel : "") +
-        "\\nhttps://www.youtube.com/watch?v=" + video.videoId
-      ).join("\\n\\n");
-      await telegram("sendMessage", {
-        chat_id: message.chat.id,
-        text: "🎬 " + normalizeTitle(title) + "\\n" + matchLine + "\\n\\n" +
-          (videos.length
-            ? "🎞 تیزرهای پیدا شده (لینک مستقیم):\\n" + videoLinks +
-              "\\n\\nبرای پخش، روی لینک یا دکمه هر ویدئو بزن. رسمی بودن کانال منتشرکننده را قبل از استفاده بررسی کن."
-            : "نتیجه مستقیم ویدئو دریافت نشد؛ جست‌وجوی یوتیوب را باز کن:\\n" + youtubeSearchUrl),
-        reply_markup: trailerResultKeyboard(videos, siteResult.searchUrl, youtubeSearchUrl, siteResult.match?.url),
-        disable_web_page_preview: false
-      });
+      if (!siteResult.match) {
+        await telegram("sendMessage", {
+          chat_id: message.chat.id,
+          text: "🎬 " + normalizeTitle(title) + "\nدر مای‌موویز تطبیق مطمئنی پیدا نشد؛ برای جلوگیری از ارسال تیزر اشتباه، چیزی ارسال نکردم."
+        });
+        continue;
+      }
+      const trailer = await fetchMyMovizTrailer(siteResult.match);
+      if (!trailer.ok) {
+        await telegram("sendMessage", {
+          chat_id: message.chat.id,
+          text: "🎬 " + siteResult.match.label + "\nمای‌موویز برای این عنوان فایل تیزر قابل پخش ارائه نکرد.\nهیچ لینک جایگزین یا نتیجه‌ای از یوتیوب ارسال نشد."
+        });
+        continue;
+      }
+      try {
+        await telegram("sendVideo", {
+          chat_id: message.chat.id,
+          video: trailer.url,
+          caption: "🎞 تیزر " + siteResult.match.label + "\nمنبع: مای‌موویز"
+        });
+      } catch (error) {
+        console.error("Telegram trailer delivery failed:", error.message);
+        await telegram("sendMessage", {
+          chat_id: message.chat.id,
+          text: "تیزر در مای‌موویز پیدا شد، اما تلگرام نتوانست فایل ویدئویی را دریافت کند. ممکن است نشانی موقتاً منقضی شده باشد."
+        });
+      }
     }
     return;
   }
