@@ -48,13 +48,109 @@ async function generatePromoCaption(input) {
   return output || input;
 }
 
-function trailerSearchKeyboard(titles) {
-  return {
-    inline_keyboard: titles.map(title => [{
-      text: "▶️ جست‌وجوی تیزر: " + title.slice(0, 40),
-      url: "https://www.youtube.com/results?search_query=" + encodeURIComponent(title + " official trailer")
-    }])
-  };
+function decodeHtml(value) {
+  return String(value || "")
+    .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
+async function fetchText(url, timeoutMs = 15000) {
+  const response = await fetch(url, {
+    headers: {
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+      "accept-language": "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7"
+    },
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  return response.text();
+}
+
+async function searchMyMoviz(title) {
+  const url = "https://mymoviz3215.com/search?q=" + encodeURIComponent(title);
+  try {
+    const html = await fetchText(url);
+    const matches = [];
+    const pattern = /<h2\b[^>]*>\s*<a\b[^>]*href=["']([^"']+\/(?:movies|tvshows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let match;
+    while ((match = pattern.exec(html)) && matches.length < 5) {
+      const label = decodeHtml(match[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).trim();
+      const english = label.match(/^(.+?)\s*\((\d{4})\)/);
+      matches.push({
+        label,
+        searchTitle: english ? english[1].trim() + " " + english[2] : label,
+        url: new URL(match[1], "https://mymoviz3215.com").toString()
+      });
+    }
+    return { searchUrl: url, match: matches[0] || null };
+  } catch (error) {
+    console.error("MyMoviz lookup failed:", error.message);
+    return { searchUrl: url, match: null };
+  }
+}
+
+function extractJsonAfter(html, marker) {
+  const markerIndex = html.indexOf(marker);
+  if (markerIndex < 0) return null;
+  const start = html.indexOf("{", markerIndex + marker.length);
+  if (start < 0) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      try { return JSON.parse(html.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+async function searchYouTubeTrailers(title) {
+  const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(title + " official trailer");
+  try {
+    const html = await fetchText(url, 20000);
+    const data = extractJsonAfter(html, "ytInitialData");
+    if (!data) throw new Error("YouTube search data was not found");
+    const renderers = [];
+    const walk = value => {
+      if (!value || typeof value !== "object") return;
+      if (value.videoRenderer?.videoId) renderers.push(value.videoRenderer);
+      for (const child of Object.values(value)) walk(child);
+    };
+    walk(data);
+    const seen = new Set();
+    return renderers.map(item => ({
+      videoId: item.videoId,
+      title: item.title?.runs?.map(part => part.text).join("") || item.title?.simpleText || "",
+      channel: item.ownerText?.runs?.map(part => part.text).join("") ||
+        item.shortBylineText?.runs?.map(part => part.text).join("") || ""
+    })).filter(item => {
+      if (!item.videoId || !item.title || seen.has(item.videoId)) return false;
+      seen.add(item.videoId);
+      return true;
+    }).slice(0, 3);
+  } catch (error) {
+    console.error("YouTube trailer search failed:", error.message);
+    return [];
+  }
+}
+
+function trailerResultKeyboard(videos, myMovizSearchUrl, youtubeSearchUrl) {
+  const rows = videos.map(video => [{
+    text: "▶️ " + video.title.slice(0, 52),
+    url: "https://www.youtube.com/watch?v=" + video.videoId
+  }]);
+  if (!videos.length) rows.push([{ text: "جست‌وجو در یوتیوب", url: youtubeSearchUrl }]);
+  rows.push([{ text: "جست‌وجو در مای‌موویز", url: myMovizSearchUrl }]);
+  return { inline_keyboard: rows };
 }
 
 
@@ -88,7 +184,7 @@ function draftKeyboard() {
 async function showPanel(chatId) {
   await telegram("sendMessage", {
     chat_id: chatId,
-    text: "پنل مدیریت بارکد کلاب\n\n• پوستر را همراه شماره و نام فیلم بفرست؛ توضیحات تبلیغاتی را هوش مصنوعی آماده می‌کند.\n• برای جست‌وجوی تیزر چند عنوان، /trailers را بزن و اسم‌ها را فهرست کن.\n• لینک‌های جست‌وجوی تیزر برای بررسی و انتخاب خودت نمایش داده می‌شوند.\n• قبل از انتشار هر پست، پیش‌نمایش و تأیید تو لازم است.",
+    text: "پنل مدیریت بارکد کلاب\n\n• پوستر را همراه شماره و نام فیلم بفرست؛ توضیحات تبلیغاتی را هوش مصنوعی آماده می‌کند.\n• برای پیدا کردن تیزر چند عنوان، /trailers را بزن و اسم‌ها را فهرست کن.\n• ربات عنوان را در مای‌موویز تطبیق می‌دهد و ویدئوهای مرتبط یوتیوب را با لینک مستقیم می‌فرستد.\n• قبل از انتشار هر پست، پیش‌نمایش و تأیید تو لازم است.",
     reply_markup: {
       inline_keyboard: [
         [{ text: "📝 ارسال پست متنی", callback_data: "compose_text" }],
@@ -193,7 +289,7 @@ async function handleUpdate(update) {
     userStates.set(ownerId, { status: "awaiting_trailer_list" });
     await telegram("sendMessage", {
       chat_id: message.chat.id,
-      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. برای هر عنوان لینک جست‌وجوی تیزر رسمی یوتیوب می‌سازم تا خودت نتیجه درست را انتخاب کنی."
+      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. عنوان در مای‌موویز بررسی می‌شود و چند ویدئوی مرتبط یوتیوب برای انتخابت می‌فرستم."
     });
     return;
   }
@@ -250,7 +346,7 @@ async function handleUpdate(update) {
 
 
   if (state?.status === "awaiting_trailer_list") {
-    const titles = text.split(/\r?\n/).map(item => item.trim()).filter(Boolean).slice(0, 20);
+    const titles = text.split(/\r?\n/).map(item => item.trim()).filter(Boolean).slice(0, 10);
     userStates.delete(ownerId);
     if (!titles.length) {
       await telegram("sendMessage", { chat_id: message.chat.id, text: "عنوانی دریافت نشد. دوباره /trailers را بزن." });
@@ -258,10 +354,25 @@ async function handleUpdate(update) {
     }
     await telegram("sendMessage", {
       chat_id: message.chat.id,
-      text: "🔎 لینک جست‌وجوی تیزرها آماده شد. نتیجه‌ها را بررسی کن؛ لینک جست‌وجو تضمین نمی‌کند اولین ویدئو رسمی باشد.",
-      reply_markup: trailerSearchKeyboard(titles),
-      disable_web_page_preview: true
+      text: "🔎 دارم عنوان‌ها را در مای‌موویز تطبیق می‌دهم و ویدئوهای یوتیوب را پیدا می‌کنم..."
     });
+    for (const title of titles) {
+      const siteResult = await searchMyMoviz(title);
+      const queryTitle = siteResult.match?.searchTitle || title;
+      const videos = await searchYouTubeTrailers(queryTitle);
+      const youtubeSearchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(queryTitle + " official trailer");
+      const matchLine = siteResult.match
+        ? "تطبیق مای‌موویز: " + siteResult.match.label
+        : "تطبیق مای‌موویز پیدا نشد؛ جست‌وجو با همان عنوان انجام شد.";
+      await telegram("sendMessage", {
+        chat_id: message.chat.id,
+        text: "🎬 " + title + "\n" + matchLine + "\n" +
+          (videos.length ? "ویدئوهای پیدا شده را از دکمه‌ها باز کن؛ رسمی بودن هر نتیجه را قبل از انتشار بررسی کن." :
+            "نتیجه مستقیم ویدئو دریافت نشد؛ لینک جست‌وجو را باز کن."),
+        reply_markup: trailerResultKeyboard(videos, siteResult.searchUrl, youtubeSearchUrl),
+        disable_web_page_preview: true
+      });
+    }
     return;
   }
 
