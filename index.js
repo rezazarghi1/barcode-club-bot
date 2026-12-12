@@ -137,7 +137,7 @@ async function handleUpdate(update) {
   const message = update.message;
   if (!message) return;
 
-  if (/^\/start(?:@\\w+)?(?:\\s|$)/.test(message.text || "")) {
+  if (/^\/start(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
     if (!isOwner(message)) {
       await telegram("sendMessage", { chat_id: message.chat.id, text: "سلام! ربات بارکد کلاب فعاله." });
       return;
@@ -149,12 +149,12 @@ async function handleUpdate(update) {
 
   if (!isOwner(message)) return;
 
-  if (/^\/panel(?:@\\w+)?(?:\\s|$)/.test(message.text || "")) {
+  if (/^\/panel(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
     userStates.delete(ownerId);
     await showPanel(message.chat.id);
     return;
   }
-  if (/^\/cancel(?:@\\w+)?(?:\\s|$)/.test(message.text || "")) {
+  if (/^\/cancel(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
     userStates.delete(ownerId);
     await telegram("sendMessage", { chat_id: message.chat.id, text: "عملیات لغو شد." });
     return;
