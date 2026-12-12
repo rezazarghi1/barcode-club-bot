@@ -23,6 +23,40 @@ if (!webhookSecret || !/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) {
 const api = `https://api.telegram.org/bot${token}`;
 const webhookPath = `/telegram/${webhookSecret}`;
 const userStates = new Map();
+const openaiKey = process.env.OPENAI_API_KEY;
+
+async function generatePromoCaption(input) {
+  if (!openaiKey) return input;
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "authorization": "Bearer " + openaiKey
+    },
+    body: JSON.stringify({
+      model: "gpt-4.1-mini",
+      instructions: "تو دستیار تولید کپشن فارسی برای کانال فیلم و سریال هستی. از اطلاعات داده‌شده یک کپشن کوتاه، مرتب و جذاب بساز. شماره فیلم و نام اثر را دقیق حفظ کن. اگر خلاصه داستان یا جزئیات تأییدشده داده نشده، داستان، بازیگر، سال یا فصل را حدس نزن و اطلاعات ساختگی اضافه نکن. متن خروجی فقط کپشن آماده انتشار باشد.",
+      input: input
+    }),
+    signal: AbortSignal.timeout(30000)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || "OpenAI request failed");
+  const output = (data.output || []).flatMap(item => item.content || [])
+    .filter(item => item.type === "output_text")
+    .map(item => item.text).join("\n").trim();
+  return output || input;
+}
+
+function trailerSearchKeyboard(titles) {
+  return {
+    inline_keyboard: titles.map(title => [{
+      text: "▶️ جست‌وجوی تیزر: " + title.slice(0, 40),
+      url: "https://www.youtube.com/results?search_query=" + encodeURIComponent(title + " official trailer")
+    }])
+  };
+}
+
 
 async function telegram(method, body) {
   const response = await fetch(`${api}/${method}`, {
@@ -54,7 +88,7 @@ function draftKeyboard() {
 async function showPanel(chatId) {
   await telegram("sendMessage", {
     chat_id: chatId,
-    text: "پنل مدیریت بارکد کلاب\n\n• پوستر فیلم یا سریال را بفرست؛ شماره و توضیحات را در کپشن بنویس.\n• اگر کپشن نداشته باشد، بعداً از تو می‌پرسم.\n• ویدئوی تیزر یا متن و لینک تیزر را هم می‌توانی بفرستی.\n• قبل از انتشار، پیش‌نمایش و دکمه تأیید نمایش داده می‌شود.",
+    text: "پنل مدیریت بارکد کلاب\n\n• پوستر را همراه شماره و نام فیلم بفرست؛ توضیحات تبلیغاتی را هوش مصنوعی آماده می‌کند.\n• برای جست‌وجوی تیزر چند عنوان، /trailers را بزن و اسم‌ها را فهرست کن.\n• لینک‌های جست‌وجوی تیزر برای بررسی و انتخاب خودت نمایش داده می‌شوند.\n• قبل از انتشار هر پست، پیش‌نمایش و تأیید تو لازم است.",
     reply_markup: {
       inline_keyboard: [
         [{ text: "📝 ارسال پست متنی", callback_data: "compose_text" }],
@@ -154,6 +188,16 @@ async function handleUpdate(update) {
     await showPanel(message.chat.id);
     return;
   }
+
+  if (/^\/trailers(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
+    userStates.set(ownerId, { status: "awaiting_trailer_list" });
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. برای هر عنوان لینک جست‌وجوی تیزر رسمی یوتیوب می‌سازم تا خودت نتیجه درست را انتخاب کنی."
+    });
+    return;
+  }
+
   if (/^\/cancel(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
     userStates.delete(ownerId);
     await telegram("sendMessage", { chat_id: message.chat.id, text: "عملیات لغو شد." });
@@ -166,7 +210,16 @@ async function handleUpdate(update) {
     const fileId = message.photo[message.photo.length - 1].file_id;
     const caption = (message.caption || "").trim();
     if (caption) {
-      const draft = { status: "confirm_post", type: "photo", fileId, caption };
+      let finalCaption = caption;
+      if (openaiKey) {
+        try {
+          finalCaption = await generatePromoCaption(caption);
+        } catch (error) {
+          console.error("Caption generation failed:", error.message);
+          await telegram("sendMessage", { chat_id: message.chat.id, text: "هوش مصنوعی موقتاً نتوانست کپشن را آماده کند؛ متن خودت را برای پیش‌نمایش استفاده می‌کنم." });
+        }
+      }
+      const draft = { status: "confirm_post", type: "photo", fileId, caption: finalCaption.slice(0, 1024) };
       userStates.set(ownerId, draft);
       await previewDraft(message.chat.id, draft);
     } else {
@@ -195,8 +248,34 @@ async function handleUpdate(update) {
   const text = message.text.trim();
   if (!text) return;
 
+
+  if (state?.status === "awaiting_trailer_list") {
+    const titles = text.split(/\r?\n/).map(item => item.trim()).filter(Boolean).slice(0, 20);
+    userStates.delete(ownerId);
+    if (!titles.length) {
+      await telegram("sendMessage", { chat_id: message.chat.id, text: "عنوانی دریافت نشد. دوباره /trailers را بزن." });
+      return;
+    }
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "🔎 لینک جست‌وجوی تیزرها آماده شد. نتیجه‌ها را بررسی کن؛ لینک جست‌وجو تضمین نمی‌کند اولین ویدئو رسمی باشد.",
+      reply_markup: trailerSearchKeyboard(titles),
+      disable_web_page_preview: true
+    });
+    return;
+  }
+
   if (state?.status === "awaiting_photo_details") {
-    const draft = { ...state, status: "confirm_post", caption: text.slice(0, 1024) };
+    let finalCaption = text;
+    if (openaiKey) {
+      try {
+        finalCaption = await generatePromoCaption(text);
+      } catch (error) {
+        console.error("Caption generation failed:", error.message);
+        await telegram("sendMessage", { chat_id: message.chat.id, text: "هوش مصنوعی موقتاً در دسترس نبود؛ متن خودت را استفاده می‌کنم." });
+      }
+    }
+    const draft = { ...state, status: "confirm_post", caption: finalCaption.slice(0, 1024) };
     userStates.set(ownerId, draft);
     await previewDraft(message.chat.id, draft);
     return;
