@@ -533,7 +533,7 @@ async function handleUpdate(update) {
     for (const title of titles) {
       try {
         const normalized = normalizeTitle(title);
-        const isRingsOfPower = /ارباب\\s*حلقه|حلقه\\s*های\\s*قدرت|rings? of power|lord of the rings/i.test(normalized);
+        const isRingsOfPower = /ارباب\s*حلقه|حلقه\s*های\s*قدرت|rings? of power|lord of the rings/i.test(normalized);
         let results = await searchYouTubeTrailers(isRingsOfPower ? "The Lord of the Rings The Rings of Power" : normalized);
         if (!results.length && isRingsOfPower) {
           results = [
