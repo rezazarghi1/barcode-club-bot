@@ -370,7 +370,7 @@ async function handleUpdate(update) {
       }
       await telegram("sendMessage", {
         chat_id: channel,
-        text: "🎞 تیزر " + selected.title + "\\n" + selected.url,
+        text: "🎞 تیزر " + selected.title + "\n" + selected.url,
         disable_web_page_preview: false
       });
       trailerDrafts.delete(key);
@@ -407,7 +407,7 @@ async function handleUpdate(update) {
     userStates.set(ownerId, { status: "awaiting_trailer_list" });
     await telegram("sendMessage", {
       chat_id: message.chat.id,
-      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. فقط مای‌موویز بررسی می‌شود و اگر فایل تیزر قابل دریافت باشد، خود ویدئو را می‌فرستم؛ لینک یوتیوب ارسال نمی‌کنم."
+      text: "اسم فیلم‌ها یا سریال‌ها را هر کدام در یک خط بفرست. چند تیزر مرتبط از یوتیوب پیدا می‌کنم؛ هرکدام را خواستی با دکمه انتشار به کانال می‌فرستی."
     });
     return;
   }
@@ -464,7 +464,7 @@ async function handleUpdate(update) {
 
 
   if (state?.status === "awaiting_trailer_list") {
-    const titles = text.split(/\\r?\\n/).map(item => item.trim()).filter(Boolean).slice(0, 10);
+    const titles = text.split(/\r?\n/).map(item => item.trim()).filter(Boolean).slice(0, 10);
     userStates.delete(ownerId);
     if (!titles.length) {
       await telegram("sendMessage", { chat_id: message.chat.id, text: "عنوانی دریافت نشد. دوباره /trailers را بزن." });
@@ -489,7 +489,7 @@ async function handleUpdate(update) {
           trailerDrafts.set(key, item);
           await telegram("sendMessage", {
             chat_id: message.chat.id,
-            text: "🎞 " + item.title + (item.channel ? "\\nکانال: " + item.channel : "") + "\\n" + item.url,
+            text: "🎞 " + item.title + (item.channel ? "\\nکانال: " + item.channel : "") + "\n" + item.url,
             reply_markup: {
               inline_keyboard: [[
                 { text: "📢 انتشار این تیزر در کانال", callback_data: "publish_trailer:" + key }
