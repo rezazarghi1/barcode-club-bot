@@ -296,16 +296,24 @@ function draftKeyboard() {
   };
 }
 
+function mainMenuKeyboard() {
+  return {
+    keyboard: [
+      [{ text: "🎬 جستجوی تیزر" }, { text: "🖼 ارسال پوستر" }],
+      [{ text: "📝 ارسال پست متنی" }, { text: "📢 مشاهده کانال" }],
+      [{ text: "❓ راهنما" }, { text: "🏠 منوی اصلی" }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+    input_field_placeholder: "یک گزینه از منو انتخاب کن..."
+  };
+}
+
 async function showPanel(chatId) {
   await telegram("sendMessage", {
     chat_id: chatId,
-    text: "پنل مدیریت بارکد کلاب\n\n• پوستر را همراه شماره و نام فیلم بفرست؛ توضیحات تبلیغاتی را هوش مصنوعی آماده می‌کند.\n• برای پیدا کردن تیزر چند عنوان، /trailers را بزن و اسم‌ها را فهرست کن.\n• ربات عنوان را در مای‌موویز تطبیق می‌دهد و ویدئوهای مرتبط یوتیوب را با لینک مستقیم می‌فرستد.\n• قبل از انتشار هر پست، پیش‌نمایش و تأیید تو لازم است.",
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: "📝 ارسال پست متنی", callback_data: "compose_text" }],
-        [{ text: "📢 مشاهده کانال", url: "https://t.me/barcode_clup" }]
-      ]
-    }
+    text: "🎬 به پنل مدیریت بارکد کلاب خوش اومدی.\n\nاز دکمه‌های پایین صفحه استفاده کن:\n• جستجوی تیزر فیلم و سریال\n• ارسال پوستر یا پست متنی\n• مشاهده کانال و راهنما",
+    reply_markup: mainMenuKeyboard()
   });
 }
 
@@ -397,6 +405,57 @@ async function handleUpdate(update) {
   if (/^\/panel(?:@\w+)?(?:\s|$)/.test(message.text || "")) {
     userStates.delete(ownerId);
     await showPanel(message.chat.id);
+    return;
+  }
+
+  if (message.text === "🏠 منوی اصلی") {
+    userStates.delete(ownerId);
+    await showPanel(message.chat.id);
+    return;
+  }
+
+  if (message.text === "🎬 جستجوی تیزر") {
+    userStates.set(ownerId, { status: "awaiting_trailer_list" });
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "اسم فیلم یا سریال رو بفرست. می‌تونی چند عنوان رو هم هر کدوم در یک خط بنویسی."
+    });
+    return;
+  }
+
+  if (message.text === "🖼 ارسال پوستر") {
+    userStates.delete(ownerId);
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "پوستر فیلم یا سریال رو همین‌جا بفرست. می‌تونی شماره و توضیحات رو هم همراه عکس بنویسی."
+    });
+    return;
+  }
+
+  if (message.text === "📝 ارسال پست متنی") {
+    userStates.set(ownerId, { status: "awaiting_text" });
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "متن پست رو بفرست؛ قبل از انتشار، پیش‌نمایش و تأیید می‌گیری."
+    });
+    return;
+  }
+
+  if (message.text === "📢 مشاهده کانال") {
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "برای باز کردن کانال بارکد کلاب از لینک زیر استفاده کن:",
+      reply_markup: { inline_keyboard: [[{ text: "📢 ورود به کانال", url: "https://t.me/barcode_clup" }]] }
+    });
+    return;
+  }
+
+  if (message.text === "❓ راهنما") {
+    await telegram("sendMessage", {
+      chat_id: message.chat.id,
+      text: "راهنمای سریع:\n🎬 جستجوی تیزر: اسم فیلم یا سریال رو بفرست و از فهرست، تیزر دلخواه رو انتخاب کن.\n🖼 ارسال پوستر: عکس پوستر رو بفرست.\n📝 ارسال پست متنی: متن رو بفرست و بعد از پیش‌نمایش تأیید کن.\n📢 مشاهده کانال: ورود به کانال بارکد کلاب.",
+      reply_markup: mainMenuKeyboard()
+    });
     return;
   }
 
