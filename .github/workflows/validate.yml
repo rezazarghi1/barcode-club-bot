@@ -1,0 +1,16 @@
+name: Validate Node.js
+on:
+  push:
+    branches: [main, prepare-account-905]
+  pull_request:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --check index.js
+      - run: node -e "const p=require('./package.json'); if(p.engines.node !== '>=20') process.exit(1)"

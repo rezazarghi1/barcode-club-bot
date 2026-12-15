@@ -6,8 +6,11 @@ A small Telegram bot for Barcode Club. It replies to `/start` with a welcome mes
 
 1. Install Node.js 20 or newer.
 2. Run `npm install`.
-3. Set the bot token as an environment variable named `BOT_TOKEN`.
-4. Run `npm start`.
+3. Set `BOT_TOKEN` as an environment variable.
+4. Set `OWNER_TELEGRAM_ID` to the numeric Telegram user ID of the account that should control the bot (for the new setup, account 905). This is not the phone number. If omitted, the existing configured ID is used temporarily.
+5. Set `RENDER_EXTERNAL_URL` and `WEBHOOK_SECRET` as described in the deployment environment.
+6. Optionally set `OPENAI_API_KEY` to enable AI-assisted Persian captions.
+7. Run `npm start`.
 
 ## Deploy on Railway
 

@@ -5,7 +5,13 @@ const token = process.env.BOT_TOKEN;
 const port = Number(process.env.PORT || 3000);
 const externalUrl = process.env.RENDER_EXTERNAL_URL;
 const webhookSecret = process.env.WEBHOOK_SECRET;
-const ownerId = 714908150;
+// Set OWNER_TELEGRAM_ID to the numeric Telegram user ID of the account that operates the bot.
+// The existing ID remains the fallback until the new account is configured.
+const ownerId = Number(process.env.OWNER_TELEGRAM_ID || "714908150");
+if (!Number.isSafeInteger(ownerId) || ownerId <= 0) {
+  console.error("OWNER_TELEGRAM_ID must be a valid positive Telegram user ID.");
+  process.exit(1);
+}
 const channel = "@barcode_clup";
 
 if (!token) {
