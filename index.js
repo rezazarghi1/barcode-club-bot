@@ -1,4 +1,5 @@
 const http = require("node:http");
+const crypto = require("node:crypto");
 
 const token = process.env.BOT_TOKEN;
 const port = Number(process.env.PORT || 3000);
@@ -252,8 +253,21 @@ async function searchYouTubeTrailers(query) {
   return found.slice(0, 5);
 }
 
-const trailerDrafts = new Map();
-let trailerDraftSequence = 0;
+const trailerSessions = new Map();
+function createTrailerSession(results) {
+  const id = crypto.randomBytes(24).toString("hex");
+  trailerSessions.set(id, { ownerId, results, createdAt: Date.now(), published: false });
+  return id;
+}
+function getTrailerSession(id) {
+  const session = trailerSessions.get(String(id || ""));
+  if (!session || session.ownerId !== ownerId || Date.now() - session.createdAt > 1800000) {
+    if (session) trailerSessions.delete(String(id));
+    return null;
+  }
+  return session;
+}
+const trailerAppHtml = "<!doctype html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><script src=\"https://telegram.org/js/telegram-web-app.js\"></script><title>انتخاب تیزر</title><style>:root{font-family:Tahoma,Arial,sans-serif;color-scheme:light dark}*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--tg-theme-bg-color,#f3f4f6);color:var(--tg-theme-text-color,#171717)}.head{font-size:21px;font-weight:800;margin:8px 0}.sub{color:var(--tg-theme-hint-color,#777);font-size:13px;margin-bottom:16px}.list{display:grid;gap:12px}.item{width:100%;background:var(--tg-theme-secondary-bg-color,#fff);border:2px solid transparent;border-radius:16px;padding:14px;text-align:right;color:inherit}.item.selected{border-color:var(--tg-theme-button-color,#2481cc)}.name{font-size:15px;font-weight:700;line-height:1.8}.channel{font-size:12px;color:var(--tg-theme-hint-color,#888);margin-top:5px}.url{font-size:12px;color:var(--tg-theme-link-color,#2481cc);direction:ltr;text-align:left;overflow-wrap:anywhere;margin-top:8px}.pick{display:block;margin-top:10px;border-radius:10px;padding:10px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff);text-align:center;font-weight:700}.bottom{position:sticky;bottom:0;padding:14px 0 5px;background:var(--tg-theme-bg-color,#f3f4f6)}#publish{width:100%;border:0;border-radius:14px;padding:15px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff);font-size:16px;font-weight:800}#publish:disabled{opacity:.45}.status{text-align:center;color:var(--tg-theme-hint-color,#888);padding:24px 8px;line-height:1.8}</style></head><body><div class=\"head\">🎬 انتخاب تیزر</div><div class=\"sub\">تیزر موردنظرت رو انتخاب کن؛ بعد می‌تونی در کانال منتشرش کنی.</div><div id=\"list\" class=\"list\"><div class=\"status\">در حال بارگذاری نتایج…</div></div><div class=\"bottom\"><button id=\"publish\" disabled>📢 انتشار تیزر انتخاب‌شده در کانال</button></div><script>const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();const session=new URLSearchParams(location.search).get(\"session\");let selected=null;const list=document.getElementById(\"list\"),publish=document.getElementById(\"publish\");function esc(s){return String(s||\"\").replace(/[&<>\"]/g,c=>({\"&\":\"&amp;\",\"<\":\"&lt;\",\">\":\"&gt;\",'\"':\"&quot;\"}[c]));}async function load(){try{const r=await fetch(\"/api/trailers?session=\"+encodeURIComponent(session||\"\"));const d=await r.json();if(!r.ok)throw Error(d.error||\"دریافت نتایج ناموفق بود\");list.innerHTML=d.results.map((x,i)=>'<button class=\"item\" data-index=\"'+i+'\"><div class=\"name\">'+esc(x.title)+'</div><div class=\"channel\">'+esc(x.channel||\"منبع یوتیوب\")+'</div><div class=\"url\">'+esc(x.url)+'</div><span class=\"pick\">انتخاب این تیزر</span></button>').join(\"\");[...list.querySelectorAll(\".item\")].forEach(el=>el.addEventListener(\"click\",()=>{selected=Number(el.dataset.index);[...list.querySelectorAll(\".item\")].forEach((x,i)=>x.classList.toggle(\"selected\",i===selected));publish.disabled=false;}));}catch(e){list.textContent=e.message;}}publish.onclick=async()=>{if(selected===null)return;publish.disabled=true;publish.textContent=\"در حال انتشار…\";try{const r=await fetch(\"/api/trailers/publish\",{method:\"POST\",headers:{\"content-type\":\"application/json\"},body:JSON.stringify({session,index:selected})});const d=await r.json();if(!r.ok)throw Error(d.error||\"انتشار ناموفق بود\");list.innerHTML='<div class=\"status\">✅ تیزر با موفقیت در کانال بارکد کلاب منتشر شد.</div>';publish.textContent=\"منتشر شد\";tg?.HapticFeedback?.notificationOccurred(\"success\");}catch(e){publish.disabled=false;publish.textContent=\"📢 انتشار تیزر انتخاب‌شده در کانال\";if(tg?.showAlert)tg.showAlert(e.message);else alert(e.message);}};load();</script></body></html>";
 
 async function telegram(method, body) {
   const response = await fetch(`${api}/${method}`, {
@@ -361,24 +375,6 @@ async function handleUpdate(update) {
     } else if (query.data === "cancel_draft") {
       userStates.delete(ownerId);
       await telegram("sendMessage", { chat_id: query.message.chat.id, text: "پیش‌نویس لغو شد." });
-    } else if (query.data.startsWith("publish_trailer:")) {
-      const key = query.data.slice("publish_trailer:".length);
-      const selected = trailerDrafts.get(key);
-      if (!selected) {
-        await telegram("sendMessage", { chat_id: query.message.chat.id, text: "این انتخاب منقضی شده؛ دوباره /trailers را بزن." });
-        return;
-      }
-      await telegram("sendMessage", {
-        chat_id: channel,
-        text: "🎞 تیزر " + selected.title + "\n" + selected.url,
-        disable_web_page_preview: false
-      });
-      trailerDrafts.delete(key);
-      await telegram("sendMessage", {
-        chat_id: query.message.chat.id,
-        text: "✅ لینک تیزر در کانال بارکد کلاب منتشر شد. برای نمایش تصویر و پیش‌نمایش، لینک یوتیوب در پست قرار گرفته است."
-      });
-    }
     return;
   }
 
@@ -484,20 +480,14 @@ async function handleUpdate(update) {
           });
           continue;
         }
-        for (const item of results.slice(0, 3)) {
-          const key = String(++trailerDraftSequence);
-          trailerDrafts.set(key, item);
-          await telegram("sendMessage", {
-            chat_id: message.chat.id,
-            text: "🎞 " + item.title + (item.channel ? "\nکانال: " + item.channel : "") + "\n" + item.url,
-            reply_markup: {
-              inline_keyboard: [[
-                { text: "📢 انتشار این تیزر در کانال", callback_data: "publish_trailer:" + key }
-              ]]
-            },
-            disable_web_page_preview: true
-          });
-        }
+        const sessionId = createTrailerSession(results.slice(0, 5));
+        await telegram("sendMessage", {
+          chat_id: message.chat.id,
+          text: "🎬 برای «" + normalizeTitle(title) + "» " + Math.min(results.length, 5) + " تیزر پیدا کردم. برای دیدن فهرست و انتخاب راحت، پنجره زیر رو باز کن.",
+          reply_markup: { inline_keyboard: [[
+            { text: "🎬 باز کردن پنجره انتخاب تیزر", web_app: { url: externalUrl + "/trailers?session=" + sessionId } }
+          ]] }
+        });
       } catch (error) {
         console.error("YouTube trailer search failed:", error.message);
         await telegram("sendMessage", {
@@ -565,6 +555,44 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/") {
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     return res.end("Barcode Club Bot is running!");
+  }
+  if (req.method === "GET" && req.url.startsWith("/trailers?")) {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    return res.end(trailerAppHtml);
+  }
+  if (req.method === "GET" && req.url.startsWith("/api/trailers?")) {
+    const id = new URL(req.url, "http://localhost").searchParams.get("session");
+    const session = getTrailerSession(id);
+    res.writeHead(session ? 200 : 404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    return res.end(JSON.stringify(session ? { results: session.results } : { error: "این فهرست منقضی شده؛ دوباره در ربات جست‌وجو کن." }));
+  }
+  if (req.method === "POST" && req.url === "/api/trailers/publish") {
+    let raw = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 10000) { res.writeHead(413); return res.end(); }
+    }
+    try {
+      const body = JSON.parse(raw || "{}");
+      const session = getTrailerSession(body.session);
+      const index = Number(body.index);
+      if (!session || session.published || !Number.isInteger(index) || index < 0 || index >= session.results.length) {
+        res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
+        return res.end(JSON.stringify({ error: "انتخاب معتبر نیست یا زمان آن تمام شده است." }));
+      }
+      const selected = session.results[index];
+      const parsed = new URL(selected.url);
+      if (parsed.hostname !== "www.youtube.com" || parsed.pathname !== "/watch") throw new Error("Invalid trailer URL");
+      await telegram("sendMessage", { chat_id: channel, text: "🎞 تیزر " + selected.title + "\n" + selected.url, disable_web_page_preview: false });
+      session.published = true;
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ ok: true }));
+    } catch (error) {
+      console.error("Mini App publish failed:", error.message);
+      res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ error: "انتشار انجام نشد؛ دوباره تلاش کن." }));
+    }
   }
 
   if (req.method === "POST" && req.url === webhookPath) {
