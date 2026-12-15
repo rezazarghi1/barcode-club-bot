@@ -375,6 +375,7 @@ async function handleUpdate(update) {
     } else if (query.data === "cancel_draft") {
       userStates.delete(ownerId);
       await telegram("sendMessage", { chat_id: query.message.chat.id, text: "پیش‌نویس لغو شد." });
+    }
     return;
   }
 
