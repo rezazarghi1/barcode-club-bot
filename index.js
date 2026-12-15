@@ -480,7 +480,7 @@ async function handleUpdate(update) {
         if (!results.length) {
           await telegram("sendMessage", {
             chat_id: message.chat.id,
-            text: "🎬 " + normalizeTitle(title) + "\\nنتیجه قابل اتکایی در جست‌وجوی یوتیوب پیدا نشد."
+            text: "🎬 " + normalizeTitle(title) + "\nنتیجه قابل اتکایی در جست‌وجوی یوتیوب پیدا نشد."
           });
           continue;
         }
@@ -489,7 +489,7 @@ async function handleUpdate(update) {
           trailerDrafts.set(key, item);
           await telegram("sendMessage", {
             chat_id: message.chat.id,
-            text: "🎞 " + item.title + (item.channel ? "\\nکانال: " + item.channel : "") + "\n" + item.url,
+            text: "🎞 " + item.title + (item.channel ? "\nکانال: " + item.channel : "") + "\n" + item.url,
             reply_markup: {
               inline_keyboard: [[
                 { text: "📢 انتشار این تیزر در کانال", callback_data: "publish_trailer:" + key }
