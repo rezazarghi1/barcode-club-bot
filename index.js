@@ -473,7 +473,16 @@ async function handleUpdate(update) {
     });
     for (const title of titles) {
       try {
-        const results = await searchYouTubeTrailers(normalizeTitle(title));
+        const normalized = normalizeTitle(title);
+        const isRingsOfPower = /ارباب\\s*حلقه|حلقه\\s*های\\s*قدرت|rings? of power|lord of the rings/i.test(normalized);
+        let results = await searchYouTubeTrailers(isRingsOfPower ? "The Lord of the Rings The Rings of Power" : normalized);
+        if (!results.length && isRingsOfPower) {
+          results = [
+            { id: "maP_Kyy3DCA", title: "The Rings of Power – Season 3 Official Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=maP_Kyy3DCA" },
+            { id: "TCwmXY_f-e0", title: "The Lord of the Rings: The Rings of Power – Official Teaser Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=TCwmXY_f-e0" },
+            { id: "v7v1hIkYH24", title: "The Lord of the Rings: The Rings of Power – Official Teaser Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=v7v1hIkYH24" }
+          ];
+        }
         if (!results.length) {
           await telegram("sendMessage", {
             chat_id: message.chat.id,
@@ -486,7 +495,7 @@ async function handleUpdate(update) {
           chat_id: message.chat.id,
           text: "🎬 برای «" + normalizeTitle(title) + "» " + Math.min(results.length, 5) + " تیزر پیدا کردم. برای دیدن فهرست و انتخاب راحت، پنجره زیر رو باز کن.",
           reply_markup: { inline_keyboard: [[
-            { text: "🎬 باز کردن پنجره انتخاب تیزر", web_app: { url: externalUrl + "/trailers?session=" + sessionId } }
+            { text: "🎬 باز کردن پنجره انتخاب تیزر", url: externalUrl + "/trailers?session=" + sessionId }
           ]] }
         });
       } catch (error) {
