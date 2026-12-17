@@ -533,22 +533,28 @@ async function handleUpdate(update) {
     for (const title of titles) {
       try {
         const normalized = normalizeTitle(title);
-        const isRingsOfPower = /ارباب\s*حلقه|حلقه\s*های\s*قدرت|rings? of power|lord of the rings/i.test(normalized);
-        let results = await searchYouTubeTrailers(isRingsOfPower ? "The Lord of the Rings The Rings of Power" : normalized);
-        if (!results.length && isRingsOfPower) {
-          results = [
-            { id: "maP_Kyy3DCA", title: "The Rings of Power – Season 3 Official Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=maP_Kyy3DCA" },
-            { id: "TCwmXY_f-e0", title: "The Lord of the Rings: The Rings of Power – Official Teaser Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=TCwmXY_f-e0" },
-            { id: "v7v1hIkYH24", title: "The Lord of the Rings: The Rings of Power – Official Teaser Trailer | Prime Video", channel: "Prime Video", url: "https://www.youtube.com/watch?v=v7v1hIkYH24" }
-          ];
-        }
-        if (!results.length) {
+        const lookup = await searchMyMoviz(normalized);
+        if (!lookup.match) {
           await telegram("sendMessage", {
             chat_id: message.chat.id,
-            text: "🎬 " + normalizeTitle(title) + "\nنتیجه قابل اتکایی در جست‌وجوی یوتیوب پیدا نشد."
+            text: "🎬 " + normalized + "\nعنوان دقیق در منبع تیزر پیدا نشد؛ فعلاً ویدئوی قابل انتشار دریافت نشد."
           });
           continue;
         }
+        const trailer = await fetchMyMovizTrailer(lookup.match);
+        if (!trailer.ok) {
+          await telegram("sendMessage", {
+            chat_id: message.chat.id,
+            text: "🎬 " + normalized + "\n" + trailer.reason
+          });
+          continue;
+        }
+        const results = [{
+          title: "تیزر " + normalized,
+          channel: "MyMoviz",
+          url: lookup.match.url,
+          videoUrl: trailer.url
+        }];
         const sessionId = createTrailerSession(results.slice(0, 5));
         await telegram("sendMessage", {
           chat_id: message.chat.id,
@@ -651,9 +657,13 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ error: "انتخاب معتبر نیست یا زمان آن تمام شده است." }));
       }
       const selected = session.results[index];
-      const parsed = new URL(selected.url);
-      if (parsed.hostname !== "www.youtube.com" || parsed.pathname !== "/watch") throw new Error("Invalid trailer URL");
-      await telegram("sendMessage", { chat_id: channel, text: "🎞 تیزر " + selected.title + "\n" + selected.url, disable_web_page_preview: false });
+      const media = new URL(selected.videoUrl || "");
+      if (!["http:", "https:"].includes(media.protocol)) throw new Error("Invalid trailer media URL");
+      await telegram("sendVideo", {
+        chat_id: channel,
+        video: selected.videoUrl,
+        caption: "🎞 " + selected.title
+      });
       session.published = true;
       res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
       return res.end(JSON.stringify({ ok: true }));
