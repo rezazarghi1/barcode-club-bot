@@ -120,7 +120,11 @@ async function searchMyMoviz(title) {
       if (!labelTitle) return;
       const persianTitle = htmlText(card.match(/<span\b[^>]*class=["'][^"']*\br-fa\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] || "");
       const candidateParts = titleParts([labelTitle, year].filter(Boolean).join(" "));
-      let score = titleSimilarity(queryParts.name, candidateParts.name);
+      const persianParts = titleParts(persianTitle);
+      let score = Math.max(
+        titleSimilarity(queryParts.name, candidateParts.name),
+        titleSimilarity(queryParts.name, persianParts.name)
+      );
       if (queryParts.year && year) score += queryParts.year === year ? 0.2 : -0.5;
       const absoluteUrl = new URL(href, "https://mymoviz3215.com").toString();
       seen.add(href);
